@@ -5,9 +5,12 @@
 // (beam R9 $0.25 buckets + KKT polish, exact-BigInt verified): 428 actions
 // that grade-local scores at +$141.503976 with 428 trades and 0.23% max
 // drawdown (before-fill timing). On the live race window (1440 bars, a
-// different day) the same file runs combo5, a regime-aware scalper built
-// for survival: one $100 trend leg, no scale-ins, plus $100 dip scalps
-// that only fire when the trend is friendly or the trade pace trails.
+// different day) the same file runs a trend-only engine with insurance
+// scalps: one $100 trend leg, no scale-ins, plus $100 dip scalps that
+// fire ONLY while the trade pace trails (so a dead window still banks
+// trades toward the 1-trade guardrail). Walk-forward on six 240-bar
+// slices of this dev window: mean -$0.18, worst -$1.52, 4-10 trades
+// per slice, drawdown 0.03-0.17% — near breakeven with bounded downside.
 //
 // Mode is decided from the first batch's bar time, never from the wall
 // clock: dev bars close at or before DEV_END_MS, race bars a day later.
@@ -94,14 +97,17 @@ function devOrder(state: BarsState, seq: number): OrderInput | null {
 }
 
 // ---------------------------------------------------------------- race engine
-// combo5: regime-aware, built for survival on a 1440-bar live window.
-// Walk-forward on six 240-bar slices of this dev window decides the pace
-// target (see STATUS.md); the engine never scales in: one $100 leg at a
-// time, trend or scalp, with a hard stop on every leg.
+// Trend-only engine with insurance scalps, built for survival on a
+// 1440-bar live window. Walk-forward on six 240-bar slices of this dev
+// window (see STATUS.md): trend-only mean -$0.03/window; PACE 120 forced
+// scalps -$6.69; $200 trend size -$4.78; chosen V6 (trend-only +
+// insurance scalps at PACE 6) mean -$0.18, worst -$1.52, 4-10 trades
+// per slice, drawdown 0.03-0.17%. The engine never scales in: one $100
+// leg at a time, trend or scalp, with a hard stop on every leg.
 
 const RACE_BARS = 1440; // bars in the live race window
 const GUARD_TRADES = 1; // the replay only ranks entries with >= 1 trade
-const PACE_TRADES = 20; // trades the pace logic aims for over the window
+const PACE_TRADES = 6; // trades the pace logic aims for over the window
 const ENDGAME_BAR = 1230; // after this, flatten if still short of the guardrail
 
 // Trend leg: single $100 entry on a clean uptrend, half off at +0.80%,
@@ -256,9 +262,12 @@ function raceStep(state: BarsState, batch: Batch, rs: RaceState): OrderInput[] {
     }
   }
 
-  // Scalp leg: a dip under the 3-bar mean, only with the trend's blessing
-  // or while the trade pace trails the guardrail.
-  if (fastAboveSlow || behind) {
+  // Scalp leg: a dip under the 3-bar mean, ONLY while the trade pace
+  // trails the guardrail — insurance that the window always banks
+  // trades. Walk-forward showed free scalps bleed fees (PACE 120:
+  // -$6.69/window); trend legs alone are near breakeven, so scalps stay
+  // gated behind pace and never fire in a friendly trend.
+  if (behind) {
     const mean3 = (rs.closes[n - 1] + rs.closes[n - 2] + rs.closes[n - 3]) / 3;
     const bar = behind ? DIP_LOOSE : DIP_TIGHT;
     if (c < mean3 * bar) {
